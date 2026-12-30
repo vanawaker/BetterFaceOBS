@@ -2,7 +2,14 @@
 # Build build/BetterFace.plugin (arm64) against the installed OBS.app's libobs.
 set -euo pipefail
 ROOT=${0:A:h:h}
-VERSION=${1:-2.0.6}
+VERSION=${1:-$(<"$ROOT/VERSION")}
+[[ $VERSION =~ '^[0-9]+\.[0-9]+\.[0-9]+(-test)?$' ]] || { echo "Expected X.Y.Z or X.Y.Z-test" >&2; exit 1; }
+if [[ ${BETTERFACE_TEST_FAULTS:-0} == 1 ]]; then
+  [[ $VERSION == *-test ]] || VERSION+=-test
+elif [[ $VERSION == *-test ]]; then
+  echo "Use BETTERFACE_TEST_FAULTS=1 for a -test build" >&2
+  exit 1
+fi
 OBS_APP=${OBS_APP:-/Applications/OBS.app}
 OBS_FW=$OBS_APP/Contents/Frameworks
 INC=${OBS_INCLUDE_DIR:-$ROOT/third_party/obs-studio/libobs}
@@ -33,7 +40,6 @@ clang++ -arch arm64 -mmacosx-version-min=13.0 -bundle $objs -o $OUT/Contents/Mac
 # Remove linker debug records, including object-file paths, before signing.
 strip -S "$OUT/Contents/MacOS/BetterFace"
 sed "s/@VERSION@/$VERSION/g" $ROOT/plugin/Info.plist > $OUT/Contents/Info.plist
-rsync -a --delete $ROOT/plugin/data/ $OUT/Contents/Resources/
-cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$OUT/Contents/Resources/"
+cp "$ROOT/plugin/data/betterface.effect" "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$OUT/Contents/Resources/"
 codesign --force --sign - $OUT >/dev/null 2>&1
 echo "built $OUT ($VERSION)"

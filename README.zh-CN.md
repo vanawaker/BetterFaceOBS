@@ -49,18 +49,18 @@
 git clone https://github.com/vanawaker/BetterFaceOBS.git
 cd BetterFaceOBS
 ./tools/fetch_obs_headers.sh
-./tools/build_plugin.sh 2.0.6
-./tools/package.sh 2.0.6 build/BetterFace.plugin
+./tools/package.sh
 ```
 
 构建和打包不会自动安装插件或重启 OBS。输出在 `dist/`，已有同名安装包不会被覆盖。
+构建版本取自 `VERSION`。主分支可能包含尚未发布的改动，如需正式版，请使用上方的下载链接。
 开发和测试方法见 [DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 ## 隐私与贡献
 
 人脸检测和美颜在本机 OBS 进程内完成，插件没有网络客户端或统计上报。
 开发用诊断数据可能含有人脸关键点，分享前需要自行检查。
-公开文件不包含私人素材、凭据或本机用户路径；检查范围见[发布隐私检查](docs/PRIVACY_REVIEW.md)。
+安装包元数据的修订记录和检查范围见[发布隐私检查](docs/PRIVACY_REVIEW.md)。
 
 欢迎提交问题和改进，请先阅读[贡献说明](CONTRIBUTING.md)。
 后续计划包括逐人参数调整和背景补偿，当前版本不包含这些功能，也不承诺上线日期。

@@ -45,12 +45,12 @@ or macOS version in the stated range has not been independently tested.
 git clone https://github.com/vanawaker/BetterFaceOBS.git
 cd BetterFaceOBS
 ./tools/fetch_obs_headers.sh
-./tools/build_plugin.sh 2.0.6
-./tools/package.sh 2.0.6 build/BetterFace.plugin
+./tools/package.sh
 ```
 
 The build is isolated inside this checkout and does not install or restart OBS.
-The outputs include `dist/BetterFace-for-OBS-2.0.6.pkg` and Chinese and English installation guides.
+The build reads `VERSION` and writes a versioned installer and two installation guides to `dist/`.
+The main branch may be ahead of the latest release. Use the download above for the published build.
 The installer is not notarized. Review the installation guide before installing it.
 
 `OBS_APP` can point to a different OBS application bundle. `OBS_INCLUDE_DIR` can point to

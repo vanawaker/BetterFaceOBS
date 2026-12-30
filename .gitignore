@@ -6,6 +6,9 @@ third_party/
 __pycache__/
 *.py[cod]
 *.dSYM/
+*.plugin/
+*.pkg
+*.zip
 
 # Credentials, local agent context, and workstation configuration
 .env
@@ -28,6 +31,16 @@ private/
 *.log
 *.csv
 *.mask.pgm
+*.mp4
+*.mov
+*.mkv
+*.bgra
+*.yuv
+*.pcm
+*.wav
+*.png
+*.jpg
+*.jpeg
 *.jsonl
 
 # Finder metadata
