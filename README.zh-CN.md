@@ -7,12 +7,12 @@
 
 ## 下载与安装
 
-前往 [v2.0.5 发布页](https://github.com/vanawaker/BetterFaceOBS/releases/tag/v2.0.5)，下载
-`BetterFace-for-OBS-2.0.5.pkg`。同页提供源码、安装说明、许可证和 SHA-256 校验文件。
+[下载 v2.0.6 安装包](https://github.com/vanawaker/BetterFaceOBS/releases/download/v2.0.6/BetterFace-for-OBS-2.0.6.pkg)。
+[发布页](https://github.com/vanawaker/BetterFaceOBS/releases/tag/v2.0.6)另有源码、安装说明、许可证和 SHA-256 校验文件。
 
 1. 完全退出 OBS，再运行安装包。
 2. 安装包没有经过 Apple 公证；如被系统拦截，可在“系统设置 → 隐私与安全性”中允许打开。
-3. 重启 OBS，在摄像头源的“滤镜”中添加 **BetterFace for OBS**。
+3. 重启 OBS，打开摄像头源的“滤镜”，选中 **BetterFace for OBS**。首次使用时再添加。
 4. 从较低强度开始调整，并使用实际摄像头、灯光及推流负载试播。
 
 完整步骤和卸载方法见[安装说明](dist_template/安装说明.txt)。

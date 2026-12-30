@@ -7,13 +7,13 @@ face slimming, whitening, rosy tone, and under-eye / nasolabial-fold softening.
 
 ## Download
 
-[Download v2.0.5](https://github.com/vanawaker/BetterFaceOBS/releases/tag/v2.0.5) — choose
-`BetterFace-for-OBS-2.0.5.pkg`. Source code, installation guides, licenses, and SHA-256 checksums
-are available on the same release page.
+[Download the v2.0.6 installer](https://github.com/vanawaker/BetterFaceOBS/releases/download/v2.0.6/BetterFace-for-OBS-2.0.6.pkg).
+The [release page](https://github.com/vanawaker/BetterFaceOBS/releases/tag/v2.0.6) includes source code,
+installation guides, licenses, and SHA-256 checksums.
 
 1. Quit OBS completely and run the installer. The package is not notarized; macOS may require
    approval under **System Settings → Privacy & Security**.
-2. Restart OBS, open a camera source's **Filters**, and add **BetterFace for OBS**.
+2. Restart OBS and open the camera source’s **Filters**. Select **BetterFace for OBS** or add it if missing.
 3. Adjust smoothing, slimming, whitening, rosy tone, and lift. Start with modest settings and
    test with your intended camera and stream configuration.
 
@@ -26,7 +26,7 @@ The default leaves upright video unchanged. The setting does not rotate the outp
 
 ## Current version
 
-Version 2.0.5 is the first public release. Background protection is disabled.
+Version 2.0.6 adds manual camera orientation for face tracking. Background protection is disabled.
 All detected faces currently share the same effect sliders;
 per-person settings are not implemented. This project is not affiliated with Facebetter or OBS Studio.
 
@@ -92,7 +92,7 @@ workstation notes, and build caches are intentionally excluded from the source d
 
 Contributions are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) before sending changes or reports.
 Planned areas include stable per-person settings and background compensation. These features are
-not included in v2.0.5 and do not have a promised release date.
+not included in v2.0.6 and do not have a promised release date.
 
 ## License
 
