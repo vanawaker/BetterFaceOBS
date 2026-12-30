@@ -4,7 +4,7 @@
 # plugins from /Library (see tools/distribution.xml). Same layout as obs-plugintemplate.
 set -euo pipefail
 ROOT=${0:A:h:h}
-VERSION=${1:-2.0.5}
+VERSION=${1:-2.0.6}
 cd $ROOT
 [[ ${BETTERFACE_TEST_FAULTS:-0} != 1 ]] || { echo "Refusing to package a fault-injection build" >&2; exit 1; }
 if [[ $# -ge 2 ]]; then
@@ -15,7 +15,8 @@ else
 fi
 INPUT_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INPUT_BUNDLE/Contents/Info.plist")
 [[ $INPUT_VERSION == $VERSION && $VERSION != *test* ]] || { echo "Release/bundle version mismatch" >&2; exit 1; }
-PKG=$ROOT/dist/BetterFace-for-OBS-$VERSION.pkg
+DEST=${BETTERFACE_DIST:-$ROOT/dist}
+PKG=$DEST/BetterFace-for-OBS-$VERSION.pkg
 [[ ! -e $PKG ]] || { echo "Refusing to overwrite $PKG" >&2; exit 1; }
 
 WORK=$(mktemp -d "$ROOT/build/package-$VERSION.XXXXXX")
@@ -27,7 +28,7 @@ ditto --norsrc --noextattr --noacl "$INPUT_BUNDLE" "$BUNDLE"
 xattr -cr "$BUNDLE"
 codesign --force --sign - "$BUNDLE" >/dev/null 2>&1
 codesign --verify --strict "$BUNDLE"
-mkdir -p dist
+mkdir -p "$DEST"
 # Component pkg (paths relative to the install domain) wrapped by productbuild into a current-user-only pkg.
 # The bundle must not be relocatable, or Installer "upgrades" any other copy with the same id it finds
 # (e.g. a 2.0.0 copy in /Library, or build/ on a dev machine).
@@ -41,7 +42,7 @@ COPYFILE_DISABLE=1 pkgbuild --root $STAGE --filter '(^|/)\._' --filter '(^|/)\.D
 python3 tools/package_clean_metadata.py "$STAGE" "$TMP/BetterFace.pkg"
 sed "s/@VERSION@/$VERSION/g" tools/distribution.xml > $TMP/distribution.xml
 productbuild --distribution $TMP/distribution.xml --package-path $TMP $PKG >/dev/null
-sed "s/@VERSION@/$VERSION/g" dist_template/安装说明.txt > dist/安装说明.txt
-sed "s/@VERSION@/$VERSION/g" dist_template/Installation.txt > dist/Installation.txt
+sed "s/@VERSION@/$VERSION/g" dist_template/安装说明.txt > "$DEST/安装说明.txt"
+sed "s/@VERSION@/$VERSION/g" dist_template/Installation.txt > "$DEST/Installation.txt"
 pkgutil --payload-files $PKG | head -20
 echo "wrote $PKG"

@@ -19,6 +19,11 @@ are available on the same release page.
 
 See the [installation and removal guide](dist_template/Installation.txt) for details.
 
+In builds from 2.0.6 onward, leave the OBS scene transform in place and use **相机方向** on
+the camera filter to turn the raw face upright for tracking. Choose clockwise 90° for a head
+pointing left, counterclockwise 90° for a head pointing right, or 180° for an upside-down camera.
+The default leaves upright video unchanged. The setting does not rotate the output.
+
 ## Current version
 
 Version 2.0.5 is the first public release. Background protection is disabled.
@@ -40,12 +45,12 @@ or macOS version in the stated range has not been independently tested.
 git clone https://github.com/vanawaker/BetterFaceOBS.git
 cd BetterFaceOBS
 ./tools/fetch_obs_headers.sh
-./tools/build_plugin.sh 2.0.5
-./tools/package.sh 2.0.5 build/BetterFace.plugin
+./tools/build_plugin.sh 2.0.6
+./tools/package.sh 2.0.6 build/BetterFace.plugin
 ```
 
 The build is isolated inside this checkout and does not install or restart OBS.
-The outputs include `dist/BetterFace-for-OBS-2.0.5.pkg` and Chinese / English installation guides.
+The outputs include `dist/BetterFace-for-OBS-2.0.6.pkg` and Chinese and English installation guides.
 The installer is not notarized. Review the installation guide before installing it.
 
 `OBS_APP` can point to a different OBS application bundle. `OBS_INCLUDE_DIR` can point to

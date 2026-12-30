@@ -7,16 +7,23 @@ BetterFace for OBS @VERSION@
 - 当前不支持 Windows、Linux 和 Intel Mac。
 
 【安装】
-1. 在官方发布页下载安装包和 SHA256SUMS.txt：
-   https://github.com/vanawaker/BetterFaceOBS/releases/tag/v@VERSION@
+1. 找到随附的安装包和 SHA256SUMS.txt。
    可用以下命令核对安装包的 SHA-256：
    shasum -a 256 BetterFace-for-OBS-@VERSION@.pkg
 2. 完全退出 OBS，再打开 BetterFace-for-OBS-@VERSION@.pkg，按提示安装。
    插件仅安装到当前用户目录。
 3. 安装包没有经过 Apple 公证。如被系统拦截，请确认下载来源，
    再到“系统设置 → 隐私与安全性”选择“仍要打开”。
-4. 打开 OBS，在摄像头源上点右键 →“滤镜”→“+”→“BetterFace for OBS”。
+4. 重启 OBS，在摄像头源上点右键 →“滤镜”。升级后直接打开已有的 BetterFace for OBS，
+   首次使用才需要点“+”添加。
 5. 设置面板底部应显示 BetterFace for OBS @VERSION@。从较低强度开始调整。
+
+【竖拍设置】
+保留 OBS 场景里的旋转。在相机源的 BetterFace 中设置“相机方向（仅校正识别）”。
+- OBS 顺时针旋转 90° 才转正，选“顺时针 90°”。原图头顶朝左。
+- OBS 逆时针旋转 90° 才转正，选“逆时针 90°”。原图头顶朝右。
+- 倒置选“旋转 180°”。原图已经正立，保留“正常”。
+此设置只校正识别，不改变输出构图。打开“显示美颜范围”，转头检查是否贴脸，确认后关闭。
 
 插件安装位置：
 ~/Library/Application Support/obs-studio/plugins/BetterFace.plugin

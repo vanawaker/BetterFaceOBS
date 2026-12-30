@@ -139,6 +139,7 @@ struct Filter {
 	// settings (0..1)
 	float smooth = 0.6f, slim = 0.3f, whiten = 0, rosy = 0.2f, lift = 0.5f;
 	bool neck = true, debug = false;
+	std::atomic<int> rotation{0};
 	static constexpr bool protect = false; // Temporarily disabled, including saved configurations.
 
 	uint64_t last_async_ns = 0;
@@ -158,7 +159,6 @@ struct Filter {
 
 	gs_texture_t *seg_tex = nullptr;
 	int seg_w = 0, seg_h = 0;
-	uint64_t seg_serial = 0;
 	SegMask seg;
 
 	gs_vertbuffer_t *vb = nullptr;
@@ -284,6 +284,8 @@ const char *bf_get_name(void *) { return "BetterFace for OBS"; }
 void bf_update(void *data, obs_data_t *s)
 {
 	Filter *f = (Filter *)data;
+	const auto rotation = obs_data_get_int(s, "rotation");
+	f->rotation = (rotation == 90 || rotation == 180 || rotation == 270) ? (int)rotation : 0;
 	f->smooth = (float)obs_data_get_int(s, "smooth") / 100.0f;
 	f->slim = (float)obs_data_get_int(s, "slim") / 100.0f;
 	f->whiten = (float)obs_data_get_int(s, "whiten") / 100.0f;
@@ -300,6 +302,7 @@ void bf_update(void *data, obs_data_t *s)
 
 void bf_defaults(obs_data_t *s)
 {
+	obs_data_set_default_int(s, "rotation", 0);
 	obs_data_set_default_int(s, "smooth", 60);
 	obs_data_set_default_int(s, "slim", 30);
 	obs_data_set_default_int(s, "whiten", 0);
@@ -313,6 +316,13 @@ void bf_defaults(obs_data_t *s)
 obs_properties_t *bf_properties(void *data)
 {
 	obs_properties_t *p = obs_properties_create();
+	auto *rotation = obs_properties_add_list(p, "rotation", "相机方向（仅校正识别）",
+						  OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(rotation, "正常（不旋转）", 0);
+	obs_property_list_add_int(rotation, "顺时针 90°（原图头顶朝左）", 90);
+	obs_property_list_add_int(rotation, "逆时针 90°（原图头顶朝右）", 270);
+	obs_property_list_add_int(rotation, "旋转 180°（倒置）", 180);
+	obs_property_set_long_description(rotation, "选择让原始人脸转正的方向，通常与 OBS 场景里设置的旋转方向一致。不会旋转输出画面。");
 	obs_properties_add_int_slider(p, "smooth", "磨皮", 0, 100, 1);
 	obs_properties_add_int_slider(p, "slim", "瘦脸（连下巴）", 0, 100, 1);
 	obs_properties_add_int_slider(p, "whiten", "美白", 0, 100, 1);
@@ -362,7 +372,7 @@ obs_source_frame *bf_filter_video(void *data, obs_source_frame *frame)
 	int vw, vh;
 	vision_size((int)frame->width, (int)frame->height, &vw, &vh);
 	int stride = 0;
-	uint8_t *buf = f->tracker.begin_frame(vw, vh, &stride);
+	uint8_t *buf = f->tracker.begin_frame(vw, vh, &stride, f->rotation.load());
 	bool ok = buf && !test_fault(f, "conversion") && frame_to_bgra(frame, buf, vw, vh, stride);
 	if (!ok) {
 		fail_open(f, "frame conversion or tracking buffer unavailable");
@@ -372,8 +382,11 @@ obs_source_frame *bf_filter_video(void *data, obs_source_frame *frame)
 	if (ok) {
 		f->frame_w = (int)frame->width;
 		f->frame_h = (int)frame->height;
-		f->tracker.end_frame((float)frame->width, (float)frame->height, (double)os_gettime_ns() / 1e9,
-				     want_segmentation(f));
+		if (!f->tracker.end_frame((float)frame->width, (float)frame->height, (double)os_gettime_ns() / 1e9,
+					  want_segmentation(f))) {
+			fail_open(f, "tracking frame rotation failed");
+			return frame;
+		}
 	}
 	f->prof.track_ns += os_gettime_ns() - t0;
 	f->prof.lm_ms += f->tracker.last_landmark_ms;
@@ -548,15 +561,15 @@ bool track_from_gpu(Filter *f, gs_texture_t *src, uint32_t cx, uint32_t cy)
 		uint32_t linesize;
 		if (!test_fault(f, "stage_map") && gs_stagesurface_map(f->stage[prev], &data, &linesize)) {
 			int stride = 0;
-			uint8_t *buf = f->tracker.begin_frame(vw, vh, &stride);
+			uint8_t *buf = f->tracker.begin_frame(vw, vh, &stride, f->rotation.load());
 			bool valid = buf && stride >= vw * 4 && data && linesize >= (uint32_t)vw * 4;
 			if (valid) {
 				for (int y = 0; y < vh; y++)
 					std::memcpy(buf + (size_t)y * stride, data + (size_t)y * linesize, (size_t)vw * 4);
 				f->frame_w = (int)cx;
 				f->frame_h = (int)cy;
-				f->tracker.end_frame((float)cx, (float)cy, (double)os_gettime_ns() / 1e9,
-						     want_segmentation(f));
+				valid = f->tracker.end_frame((float)cx, (float)cy, (double)os_gettime_ns() / 1e9,
+							     want_segmentation(f));
 			}
 			gs_stagesurface_unmap(f->stage[prev]);
 			if (!valid)
@@ -843,7 +856,7 @@ bool render_frame(Filter *f)
 	// Segmentation mask
 	bool seg_ok = false;
 	if (want_segmentation(f)) {
-		if (f->tracker.latest_seg(f->seg, f->seg_serial)) {
+		if (f->tracker.latest_seg(f->seg)) {
 			if (!f->seg_tex || f->seg_w != f->seg.w || f->seg_h != f->seg.h) {
 				if (f->seg_tex)
 					gs_texture_destroy(f->seg_tex);
@@ -856,9 +869,8 @@ bool render_frame(Filter *f)
 			}
 			if (f->seg_tex)
 				gs_texture_set_image(f->seg_tex, f->seg.data.data(), f->seg.w, false);
-			f->seg_serial = f->seg.serial;
 		}
-		seg_ok = f->seg_tex != nullptr;
+		seg_ok = f->seg_tex != nullptr && f->seg.serial != 0;
 	}
 
 	// Slim warp grid

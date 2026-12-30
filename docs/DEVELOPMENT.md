@@ -51,6 +51,13 @@ media input `Audit Portrait`, normal filter `BetterFace Audit`, and a loopback R
 `rtmp://127.0.0.1:19358/live`. It requires a `2.0.5-test` plugin, an active local test stream, and
 no recording. It creates and removes its own `Safety Injection Test` filter.
 
+For rotation regression testing, build the replay tools and run
+`python3 tools/test_rotation.py portrait.mp4 build/rotation-check`. Use a clear upright 9:16
+single-face clip with at least 125 frames, visible background, and a nearly still ending.
+The check compares exported source landmarks and the final person mask against the upright
+baseline. Raw tracker dumps stay in upright coordinates. Use a new private output directory
+for each run as it contains derived footage, landmarks and masks.
+
 ## Rendering constraints
 
 OBS clears effect parameters after each technique; set all uniforms for every pass. Preserve blend,

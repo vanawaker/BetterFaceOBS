@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.6
+
+- Correct face tracking for sideways and upside-down cameras with a manual orientation setting.
+  Existing filters keep their original direction until changed. OBS scene transforms stay intact.
+
 ## 2.0.5 — first public release
 
 - Native OBS filter for Apple Silicon Macs: multi-face smoothing, face slimming, whitening,

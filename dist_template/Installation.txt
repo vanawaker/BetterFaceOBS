@@ -7,14 +7,18 @@ Requirements
 - Windows, Linux, and Intel Macs are not supported by this release.
 
 Install
-1. Download the installer and SHA256SUMS.txt from the official release page:
-   https://github.com/vanawaker/BetterFaceOBS/releases/tag/v@VERSION@
+1. Locate the supplied installer and SHA256SUMS.txt.
    You can check the download with: shasum -a 256 BetterFace-for-OBS-@VERSION@.pkg
 2. Quit OBS completely, then open the installer. The package installs only for the current user.
 3. The installer is not notarized. If macOS blocks it, review the download source and use
    System Settings > Privacy & Security > Open Anyway if you decide to allow it.
-4. Restart OBS. Open a camera source's Filters and add BetterFace for OBS.
+4. Restart OBS. Open the camera source's Filters and select BetterFace for OBS. Add it only if missing.
 5. Check the version at the bottom of the filter settings. Start with low effect strengths.
+
+Portrait cameras
+Keep the OBS scene transform. In 相机方向, choose the correction that makes the raw face upright.
+Select 顺时针 90° for clockwise, 逆时针 90° for counterclockwise, or 旋转 180° for upside down.
+Leave 正常 selected for already upright video. This setting only changes tracking.
 
 The bundle is installed at:
 ~/Library/Application Support/obs-studio/plugins/BetterFace.plugin

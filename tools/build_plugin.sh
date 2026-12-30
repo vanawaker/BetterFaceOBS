@@ -2,7 +2,7 @@
 # Build build/BetterFace.plugin (arm64) against the installed OBS.app's libobs.
 set -euo pipefail
 ROOT=${0:A:h:h}
-VERSION=${1:-2.0.5}
+VERSION=${1:-2.0.6}
 OBS_APP=${OBS_APP:-/Applications/OBS.app}
 OBS_FW=$OBS_APP/Contents/Frameworks
 INC=${OBS_INCLUDE_DIR:-$ROOT/third_party/obs-studio/libobs}
@@ -29,7 +29,7 @@ for s in $srcs; do
 done
 clang++ -arch arm64 -mmacosx-version-min=13.0 -bundle $objs -o $OUT/Contents/MacOS/BetterFace \
   -F$OBS_FW -framework libobs -Wl,-rpath,@executable_path/../Frameworks \
-  -framework Foundation -framework CoreVideo -framework Vision -framework CoreGraphics
+  -framework Foundation -framework CoreVideo -framework Vision -framework CoreGraphics -framework Accelerate
 # Remove linker debug records, including object-file paths, before signing.
 strip -S "$OUT/Contents/MacOS/BetterFace"
 sed "s/@VERSION@/$VERSION/g" $ROOT/plugin/Info.plist > $OUT/Contents/Info.plist

@@ -17,6 +17,9 @@
 
 完整步骤和卸载方法见[安装说明](dist_template/安装说明.txt)。
 
+从 2.0.6 起，竖装相机时请保留 OBS 的场景旋转，在相机源滤镜的“相机方向”中选择让原图人脸转正的方向。
+原图头顶朝左选顺时针 90°，朝右选逆时针 90°。已正立的源保持“正常”。这项设置只影响识别。
+
 ## 环境要求
 
 - Apple 芯片 Mac，macOS 13 或更高版本。
@@ -46,8 +49,8 @@
 git clone https://github.com/vanawaker/BetterFaceOBS.git
 cd BetterFaceOBS
 ./tools/fetch_obs_headers.sh
-./tools/build_plugin.sh 2.0.5
-./tools/package.sh 2.0.5 build/BetterFace.plugin
+./tools/build_plugin.sh 2.0.6
+./tools/package.sh 2.0.6 build/BetterFace.plugin
 ```
 
 构建和打包不会自动安装插件或重启 OBS。输出在 `dist/`，已有同名安装包不会被覆盖。

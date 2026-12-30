@@ -27,6 +27,7 @@ audit/
 private/
 *.log
 *.csv
+*.mask.pgm
 *.jsonl
 
 # Finder metadata

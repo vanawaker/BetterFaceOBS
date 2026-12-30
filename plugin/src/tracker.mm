@@ -1,12 +1,14 @@
 #include "tracker.h"
 
 #import <CoreVideo/CoreVideo.h>
+#import <Accelerate/Accelerate.h>
 #import <Foundation/Foundation.h>
 #import <Vision/Vision.h>
 
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <new>
 
 #include <util/base.h>
 
@@ -196,6 +198,11 @@ struct FaceTracker::Impl {
 	int pool_w = 0, pool_h = 0;
 	CVPixelBufferRef cur = nullptr;
 	bool cur_locked = false;
+	int clockwise = 0, input_w = 0, input_h = 0;
+	float source_w = 0, source_h = 0;
+	std::unique_ptr<uint8_t[]> scratch;
+	size_t scratch_bytes = 0;
+	uint64_t generation = 0, seg_counter = 0;
 
 	dispatch_queue_t det_q;
 	dispatch_queue_t seg_q;
@@ -518,6 +525,7 @@ struct FaceTracker::Impl {
 			return;
 		det_busy = true;
 		frames_since_det = 0;
+		const uint64_t ticket = generation;
 		CVPixelBufferRef pb = CVPixelBufferRetain(cur);
 		dispatch_async(det_q, ^{
 			std::vector<CGRect> boxes;
@@ -531,9 +539,11 @@ struct FaceTracker::Impl {
 			}
 			CVPixelBufferRelease(pb);
 			std::lock_guard<std::mutex> l(mu);
-			det_boxes = std::move(boxes);
-			det_serial++;
 			det_busy = false;
+			if (ticket == generation) {
+				det_boxes = std::move(boxes);
+				det_serial++;
+			}
 		});
 	}
 
@@ -543,6 +553,9 @@ struct FaceTracker::Impl {
 		if (seg_busy)
 			return;
 		seg_busy = true;
+		const uint64_t ticket = generation;
+		// vImage rotation constants count counterclockwise quarter turns.
+		const uint8_t inverse = clockwise / 90;
 		CVPixelBufferRef pb = CVPixelBufferRetain(cur);
 		dispatch_async(seg_q, ^{
 			SegMask m;
@@ -553,21 +566,23 @@ struct FaceTracker::Impl {
 				VNImageRequestHandler *h = [[VNImageRequestHandler alloc] initWithCVPixelBuffer:pb options:@{}];
 				if ([h performRequests:@[r] error:nil] && r.results.count > 0) {
 					CVPixelBufferRef out = r.results.firstObject.pixelBuffer;
-					CVPixelBufferLockBaseAddress(out, kCVPixelBufferLock_ReadOnly);
-					m.w = (int)CVPixelBufferGetWidth(out);
-					m.h = (int)CVPixelBufferGetHeight(out);
-					size_t stride = CVPixelBufferGetBytesPerRow(out);
-					const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(out);
-					m.data.resize((size_t)m.w * m.h);
-					for (int y = 0; y < m.h; y++)
-						memcpy(&m.data[(size_t)y * m.w], base + y * stride, m.w);
-					CVPixelBufferUnlockBaseAddress(out, kCVPixelBufferLock_ReadOnly);
+					if (out && CVPixelBufferLockBaseAddress(out, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess) {
+						vImage_Buffer src{CVPixelBufferGetBaseAddress(out), CVPixelBufferGetHeight(out),
+								  CVPixelBufferGetWidth(out), CVPixelBufferGetBytesPerRow(out)};
+						m.w = (int)((inverse & 1) ? src.height : src.width);
+						m.h = (int)((inverse & 1) ? src.width : src.height);
+						m.data.resize((size_t)m.w * m.h);
+						vImage_Buffer dst{m.data.data(), (size_t)m.h, (size_t)m.w, (size_t)m.w};
+						if (!src.data || vImageRotate90_Planar8(&src, &dst, inverse, 0, kvImageNoFlags))
+							m.w = 0;
+						CVPixelBufferUnlockBaseAddress(out, kCVPixelBufferLock_ReadOnly);
+					}
 				}
 			}
 			CVPixelBufferRelease(pb);
 			std::lock_guard<std::mutex> l(mu);
-			if (m.w > 0) {
-				m.serial = seg.serial + 1;
+			if (ticket == generation && m.w > 0) {
+				m.serial = ++seg_counter;
 				seg = std::move(m);
 			}
 			seg_busy = false;
@@ -579,9 +594,17 @@ FaceTracker::FaceTracker() : impl_(new Impl) {}
 
 FaceTracker::~FaceTracker() = default;
 
-uint8_t *FaceTracker::begin_frame(int w, int h, int *stride)
+uint8_t *FaceTracker::begin_frame(int w, int h, int *stride, int clockwise)
 {
 	Impl &d = *impl_;
+	if (w <= 0 || h <= 0 || clockwise < 0 || clockwise > 270 || clockwise % 90)
+		return nullptr;
+	if (clockwise != d.clockwise || w != d.input_w || h != d.input_h) {
+		reset();
+		d.clockwise = clockwise;
+		d.input_w = w;
+		d.input_h = h;
+	}
 	if (d.cur) {
 		if (d.cur_locked)
 			CVPixelBufferUnlockBaseAddress(d.cur, 0);
@@ -589,23 +612,56 @@ uint8_t *FaceTracker::begin_frame(int w, int h, int *stride)
 		CVPixelBufferRelease(d.cur);
 		d.cur = nullptr;
 	}
+	if (clockwise == 90 || clockwise == 270)
+		std::swap(w, h);
 	if (!d.ensure_pool(w, h))
 		return nullptr;
 	if (CVPixelBufferPoolCreatePixelBuffer(nullptr, d.pool, &d.cur) != kCVReturnSuccess) {
 		d.cur = nullptr;
 		return nullptr;
 	}
-	CVPixelBufferLockBaseAddress(d.cur, 0);
+	if (CVPixelBufferLockBaseAddress(d.cur, 0) != kCVReturnSuccess)
+		return nullptr;
 	d.cur_locked = true;
+	if (clockwise) {
+		*stride = d.input_w * 4;
+		const size_t bytes = (size_t)*stride * d.input_h;
+		if (bytes > d.scratch_bytes) {
+			auto buf = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[bytes]);
+			if (!buf)
+				return nullptr;
+			d.scratch = std::move(buf);
+			d.scratch_bytes = bytes;
+		}
+		return d.scratch.get();
+	}
 	*stride = (int)CVPixelBufferGetBytesPerRow(d.cur);
 	return (uint8_t *)CVPixelBufferGetBaseAddress(d.cur);
 }
 
-void FaceTracker::end_frame(float src_w, float src_h, double now, bool want_seg)
+bool FaceTracker::end_frame(float src_w, float src_h, double now, bool want_seg)
 {
 	Impl &d = *impl_;
 	if (!d.cur || !d.cur_locked)
-		return;
+		return false;
+	if (src_w != d.source_w || src_h != d.source_h) {
+		reset();
+		d.source_w = src_w;
+		d.source_h = src_h;
+	}
+	if (d.clockwise) {
+		vImage_Buffer src{d.scratch.get(), (size_t)d.input_h, (size_t)d.input_w, (size_t)d.input_w * 4};
+		vImage_Buffer dst{CVPixelBufferGetBaseAddress(d.cur), CVPixelBufferGetHeight(d.cur),
+				  CVPixelBufferGetWidth(d.cur), CVPixelBufferGetBytesPerRow(d.cur)};
+		const Pixel_8888 black = {};
+		if (!dst.data || vImageRotate90_ARGB8888(&src, &dst, 4 - d.clockwise / 90, black, kvImageNoFlags)) {
+			CVPixelBufferUnlockBaseAddress(d.cur, 0);
+			d.cur_locked = false;
+			return false;
+		}
+		if (d.clockwise == 90 || d.clockwise == 270)
+			std::swap(src_w, src_h);
+	}
 
 	float dt = d.last_t < 0 ? 1.0f / 30.0f : (float)std::clamp(now - d.last_t, 0.001, 0.25);
 	d.last_t = now;
@@ -667,6 +723,17 @@ void FaceTracker::end_frame(float src_w, float src_h, double now, bool want_seg)
 		f.id = t.id;
 		f.presence = t.presence;
 		f.lm = t.smooth;
+		// Continuous pixel coordinates, origin at the top left. Keep all internal
+		// tracking and skin sampling upright; only exported geometry is inverted.
+		if (d.clockwise) {
+			for (Vec2 &p : f.lm.p) {
+				switch (d.clockwise) {
+				case 90:  p = {p.y, d.source_h - p.x}; break;
+				case 180: p = {d.source_w - p.x, d.source_h - p.y}; break;
+				case 270: p = {d.source_w - p.y, p.x}; break;
+				}
+			}
+		}
 		f.skin = t.skin;
 		faces_.push_back(f);
 	}
@@ -674,19 +741,31 @@ void FaceTracker::end_frame(float src_w, float src_h, double now, bool want_seg)
 	d.kick_detection();
 	if (want_seg)
 		d.kick_segmentation();
+	return true;
 }
 
 void FaceTracker::reset()
 {
+	// Don't block the video thread waiting for old Vision requests to finish.
+	std::lock_guard<std::mutex> lock(impl_->mu);
+	++impl_->generation;
+	impl_->det_used = impl_->det_serial;
+	impl_->det_boxes.clear();
+	impl_->frames_since_det = kDetectEvery;
+	impl_->seg = {};
 	impl_->tracks.clear();
 	impl_->last_t = -1;
 	faces_.clear();
 }
 
-bool FaceTracker::latest_seg(SegMask &out, uint64_t have_serial)
+bool FaceTracker::latest_seg(SegMask &out)
 {
 	std::lock_guard<std::mutex> lock(impl_->mu);
-	if (impl_->seg.serial == 0 || impl_->seg.serial == have_serial)
+	if (!impl_->seg.serial) {
+		out.serial = 0;
+		return false;
+	}
+	if (impl_->seg.serial == out.serial)
 		return false;
 	out = impl_->seg;
 	return true;
