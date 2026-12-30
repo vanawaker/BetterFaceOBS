@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Stop reusing old person masks when tracking is interrupted or the effect is switched off.
+- Release camera buffers when a frame cannot be processed.
+
+## Installer refresh for 2.0.6 and 2.0.5
+
+The installers were repackaged to remove build machine ownership metadata. Their SHA-256
+checksums changed. The installed plugins are unchanged and do not need to be reinstalled.
+
 ## 2.0.6
 
 - Correct face tracking for sideways and upside-down cameras with a manual orientation setting.

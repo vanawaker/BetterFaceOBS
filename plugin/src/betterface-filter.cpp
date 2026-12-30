@@ -194,7 +194,10 @@ bool fail_open(Filter *f, const char *reason)
 bool test_fault(Filter *f, const char *point)
 {
 #ifdef BETTERFACE_TEST_FAULTS
-	return f->test_fault == point;
+	if (f->test_fault != point)
+		return false;
+	blog(LOG_INFO, "[BetterFace] injected fault: %s", point);
+	return true;
 #else
 	return false;
 #endif
@@ -375,18 +378,17 @@ obs_source_frame *bf_filter_video(void *data, obs_source_frame *frame)
 	uint8_t *buf = f->tracker.begin_frame(vw, vh, &stride, f->rotation.load());
 	bool ok = buf && !test_fault(f, "conversion") && frame_to_bgra(frame, buf, vw, vh, stride);
 	if (!ok) {
+		f->tracker.cancel_frame();
 		fail_open(f, "frame conversion or tracking buffer unavailable");
 		return frame;
 	}
 	f->prof.conv_ns += os_gettime_ns() - t0;
-	if (ok) {
-		f->frame_w = (int)frame->width;
-		f->frame_h = (int)frame->height;
-		if (!f->tracker.end_frame((float)frame->width, (float)frame->height, (double)os_gettime_ns() / 1e9,
-					  want_segmentation(f))) {
-			fail_open(f, "tracking frame rotation failed");
-			return frame;
-		}
+	f->frame_w = (int)frame->width;
+	f->frame_h = (int)frame->height;
+	if (!f->tracker.end_frame((float)frame->width, (float)frame->height, (double)os_gettime_ns() / 1e9,
+				  want_segmentation(f))) {
+		fail_open(f, "tracking frame processing failed");
+		return frame;
 	}
 	f->prof.track_ns += os_gettime_ns() - t0;
 	f->prof.lm_ms += f->tracker.last_landmark_ms;
@@ -572,8 +574,10 @@ bool track_from_gpu(Filter *f, gs_texture_t *src, uint32_t cx, uint32_t cy)
 							     want_segmentation(f));
 			}
 			gs_stagesurface_unmap(f->stage[prev]);
-			if (!valid)
+			if (!valid) {
+				f->tracker.cancel_frame();
 				return false;
+			}
 		} else {
 			return false;
 		}

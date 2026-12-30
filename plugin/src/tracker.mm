@@ -6,7 +6,11 @@
 #import <Vision/Vision.h>
 
 #include <algorithm>
+#include <atomic>
+#include <climits>
 #include <cmath>
+#include <fcntl.h>
+#include <unistd.h>
 #include <mutex>
 #include <new>
 
@@ -20,6 +24,8 @@ constexpr int kLandmarkFailures = 4;  // consecutive bad landmark frames before 
 constexpr float kFadeSeconds = 0.25f;
 constexpr float kMinLandmarkConfidence = 0.2f;
 constexpr int kMaxFaces = 6;
+constexpr uint64_t kMaxMaskAgeFrames = 6;
+constexpr double kMaxMaskAgeSeconds = 0.25;
 
 // Vision fits the face into the box it is given: a box that is too small squeezes all landmarks
 // into it, and a box that follows those landmarks then shrinks every frame until it collapses
@@ -202,7 +208,8 @@ struct FaceTracker::Impl {
 	float source_w = 0, source_h = 0;
 	std::unique_ptr<uint8_t[]> scratch;
 	size_t scratch_bytes = 0;
-	uint64_t generation = 0, seg_counter = 0;
+	uint64_t generation = 0, seg_generation = 0;
+	bool seg_enabled = false;
 
 	dispatch_queue_t det_q;
 	dispatch_queue_t seg_q;
@@ -215,6 +222,7 @@ struct FaceTracker::Impl {
 
 	bool seg_busy = false;
 	SegMask seg;
+	double seg_time = 0, frame_time = 0;
 
 	std::vector<Track> tracks;
 	int next_id = 1;
@@ -228,22 +236,40 @@ struct FaceTracker::Impl {
 	{
 		det_q = dispatch_queue_create("betterface.detect", DISPATCH_QUEUE_SERIAL);
 		seg_q = dispatch_queue_create("betterface.segment", DISPATCH_QUEUE_SERIAL);
-		static int instance = 0;
-		if (const char *path = getenv("BETTERFACE_DUMP")) {
+		static std::atomic<int> instance{0};
+		if (const char *path = getenv("BETTERFACE_DUMP"); path && *path) {
 			char name[1024];
-			snprintf(name, sizeof(name), "%s.%d.csv", path, ++instance);
-			dump = fopen(name, "w");
+			const int n = snprintf(name, sizeof(name), "%s.%d.csv", path, ++instance);
+			if (n > 0 && n < (int)sizeof(name)) {
+				const int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+				if (fd >= 0 && !(dump = fdopen(fd, "w")))
+					close(fd);
+			}
+			if (!dump)
+				fprintf(stderr, "[BetterFace] Cannot create diagnostic dump. Use a fresh prefix.\n");
 		}
+	}
+
+	void release_frame()
+	{
+		if (cur_locked)
+			CVPixelBufferUnlockBaseAddress(cur, 0);
+		cur_locked = false;
+		if (cur)
+			CVPixelBufferRelease(cur);
+		cur = nullptr;
+	}
+
+	void drain()
+	{
+		dispatch_sync(det_q, ^{});
+		dispatch_sync(seg_q, ^{});
 	}
 
 	~Impl()
 	{
-		dispatch_sync(det_q, ^{
-				      });
-		dispatch_sync(seg_q, ^{
-				      });
-		if (cur)
-			CVPixelBufferRelease(cur);
+		drain();
+		release_frame();
 		if (pool)
 			CVPixelBufferPoolRelease(pool);
 		if (dump)
@@ -252,7 +278,6 @@ struct FaceTracker::Impl {
 
 	void write_dump(double now)
 	{
-		frame_no++;
 		for (const Track &t : tracks) {
 			fprintf(dump, "%llu,%.4f,%d,%d,%.3f,%d,%.5f,%.5f,%.5f,%.5f,%d", (unsigned long long)frame_no, now,
 				t.id, t.alive ? 1 : 0, t.presence, t.raw_new ? 1 : 0, t.box.origin.x, t.box.origin.y,
@@ -547,13 +572,21 @@ struct FaceTracker::Impl {
 		});
 	}
 
-	void kick_segmentation()
+	void update_segmentation(bool enabled, double now)
 	{
 		std::lock_guard<std::mutex> lock(mu);
-		if (seg_busy)
+		++frame_no;
+		if (enabled != seg_enabled || now < frame_time || now - frame_time > kMaxMaskAgeSeconds) {
+			seg_enabled = enabled;
+			++seg_generation;
+			seg = {};
+		}
+		frame_time = now;
+		if (!enabled || seg_busy)
 			return;
 		seg_busy = true;
-		const uint64_t ticket = generation;
+		const uint64_t ticket = seg_generation;
+		const uint64_t input_frame = frame_no;
 		// vImage rotation constants count counterclockwise quarter turns.
 		const uint8_t inverse = clockwise / 90;
 		CVPixelBufferRef pb = CVPixelBufferRetain(cur);
@@ -573,7 +606,8 @@ struct FaceTracker::Impl {
 						m.h = (int)((inverse & 1) ? src.width : src.height);
 						m.data.resize((size_t)m.w * m.h);
 						vImage_Buffer dst{m.data.data(), (size_t)m.h, (size_t)m.w, (size_t)m.w};
-						if (!src.data || vImageRotate90_Planar8(&src, &dst, inverse, 0, kvImageNoFlags))
+						if (!src.data || src.rowBytes < src.width || !m.w || !m.h ||
+						    vImageRotate90_Planar8(&src, &dst, inverse, 0, kvImageNoFlags))
 							m.w = 0;
 						CVPixelBufferUnlockBaseAddress(out, kCVPixelBufferLock_ReadOnly);
 					}
@@ -581,9 +615,10 @@ struct FaceTracker::Impl {
 			}
 			CVPixelBufferRelease(pb);
 			std::lock_guard<std::mutex> l(mu);
-			if (ticket == generation && m.w > 0) {
-				m.serial = ++seg_counter;
-				seg = std::move(m);
+			if (ticket == seg_generation) {
+				m.serial = input_frame;
+				seg_time = now;
+				seg = m.w > 0 ? std::move(m) : SegMask{};
 			}
 			seg_busy = false;
 		});
@@ -594,10 +629,18 @@ FaceTracker::FaceTracker() : impl_(new Impl) {}
 
 FaceTracker::~FaceTracker() = default;
 
+void FaceTracker::cancel_frame() { impl_->release_frame(); }
+
+#ifdef BETTERFACE_REPLAY
+void FaceTracker::wait_for_analysis() { impl_->drain(); }
+#endif
+
 uint8_t *FaceTracker::begin_frame(int w, int h, int *stride, int clockwise)
 {
 	Impl &d = *impl_;
-	if (w <= 0 || h <= 0 || clockwise < 0 || clockwise > 270 || clockwise % 90)
+	d.release_frame();
+	if (!stride || w <= 0 || h <= 0 || w > INT_MAX / 4 || h > INT_MAX / 4 ||
+	    clockwise < 0 || clockwise > 270 || clockwise % 90)
 		return nullptr;
 	if (clockwise != d.clockwise || w != d.input_w || h != d.input_h) {
 		reset();
@@ -605,24 +648,6 @@ uint8_t *FaceTracker::begin_frame(int w, int h, int *stride, int clockwise)
 		d.input_w = w;
 		d.input_h = h;
 	}
-	if (d.cur) {
-		if (d.cur_locked)
-			CVPixelBufferUnlockBaseAddress(d.cur, 0);
-		d.cur_locked = false;
-		CVPixelBufferRelease(d.cur);
-		d.cur = nullptr;
-	}
-	if (clockwise == 90 || clockwise == 270)
-		std::swap(w, h);
-	if (!d.ensure_pool(w, h))
-		return nullptr;
-	if (CVPixelBufferPoolCreatePixelBuffer(nullptr, d.pool, &d.cur) != kCVReturnSuccess) {
-		d.cur = nullptr;
-		return nullptr;
-	}
-	if (CVPixelBufferLockBaseAddress(d.cur, 0) != kCVReturnSuccess)
-		return nullptr;
-	d.cur_locked = true;
 	if (clockwise) {
 		*stride = d.input_w * 4;
 		const size_t bytes = (size_t)*stride * d.input_h;
@@ -633,10 +658,29 @@ uint8_t *FaceTracker::begin_frame(int w, int h, int *stride, int clockwise)
 			d.scratch = std::move(buf);
 			d.scratch_bytes = bytes;
 		}
-		return d.scratch.get();
 	}
+	if (clockwise == 90 || clockwise == 270)
+		std::swap(w, h);
+	if (!d.ensure_pool(w, h))
+		return nullptr;
+	if (CVPixelBufferPoolCreatePixelBuffer(nullptr, d.pool, &d.cur) != kCVReturnSuccess) {
+		d.cur = nullptr;
+		return nullptr;
+	}
+	if (CVPixelBufferLockBaseAddress(d.cur, 0) != kCVReturnSuccess) {
+		d.release_frame();
+		return nullptr;
+	}
+	d.cur_locked = true;
+	auto *base = (uint8_t *)CVPixelBufferGetBaseAddress(d.cur);
+	if (!base || CVPixelBufferGetBytesPerRow(d.cur) < (size_t)w * 4) {
+		d.release_frame();
+		return nullptr;
+	}
+	if (clockwise)
+		return d.scratch.get();
 	*stride = (int)CVPixelBufferGetBytesPerRow(d.cur);
-	return (uint8_t *)CVPixelBufferGetBaseAddress(d.cur);
+	return base;
 }
 
 bool FaceTracker::end_frame(float src_w, float src_h, double now, bool want_seg)
@@ -655,8 +699,7 @@ bool FaceTracker::end_frame(float src_w, float src_h, double now, bool want_seg)
 				  CVPixelBufferGetWidth(d.cur), CVPixelBufferGetBytesPerRow(d.cur)};
 		const Pixel_8888 black = {};
 		if (!dst.data || vImageRotate90_ARGB8888(&src, &dst, 4 - d.clockwise / 90, black, kvImageNoFlags)) {
-			CVPixelBufferUnlockBaseAddress(d.cur, 0);
-			d.cur_locked = false;
+			d.release_frame();
 			return false;
 		}
 		if (d.clockwise == 90 || d.clockwise == 270)
@@ -678,10 +721,18 @@ bool FaceTracker::end_frame(float src_w, float src_h, double now, bool want_seg)
 	}
 
 	// Skin color per face, measured on the vision-scale image
-	CVPixelBufferLockBaseAddress(d.cur, kCVPixelBufferLock_ReadOnly);
+	if (CVPixelBufferLockBaseAddress(d.cur, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+		d.release_frame();
+		return false;
+	}
 	const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(d.cur);
 	int vw = (int)CVPixelBufferGetWidth(d.cur), vh = (int)CVPixelBufferGetHeight(d.cur);
 	int stride = (int)CVPixelBufferGetBytesPerRow(d.cur);
+	if (!base || stride < vw * 4) {
+		CVPixelBufferUnlockBaseAddress(d.cur, kCVPixelBufferLock_ReadOnly);
+		d.release_frame();
+		return false;
+	}
 	for (Track &t : d.tracks) {
 		if (!t.alive || !t.has_lm)
 			continue;
@@ -712,9 +763,6 @@ bool FaceTracker::end_frame(float src_w, float src_h, double now, bool want_seg)
 				      [](const Track &t) { return !t.alive && t.presence <= 0.0f; }),
 		       d.tracks.end());
 
-	if (d.dump)
-		d.write_dump(now);
-
 	faces_.clear();
 	for (const Track &t : d.tracks) {
 		if (!t.has_lm || t.presence <= 0.0f)
@@ -739,8 +787,9 @@ bool FaceTracker::end_frame(float src_w, float src_h, double now, bool want_seg)
 	}
 
 	d.kick_detection();
-	if (want_seg)
-		d.kick_segmentation();
+	d.update_segmentation(want_seg, now);
+	if (d.dump)
+		d.write_dump(now);
 	return true;
 }
 
@@ -749,6 +798,7 @@ void FaceTracker::reset()
 	// Don't block the video thread waiting for old Vision requests to finish.
 	std::lock_guard<std::mutex> lock(impl_->mu);
 	++impl_->generation;
+	++impl_->seg_generation;
 	impl_->det_used = impl_->det_serial;
 	impl_->det_boxes.clear();
 	impl_->frames_since_det = kDetectEvery;
@@ -761,8 +811,9 @@ void FaceTracker::reset()
 bool FaceTracker::latest_seg(SegMask &out)
 {
 	std::lock_guard<std::mutex> lock(impl_->mu);
-	if (!impl_->seg.serial) {
-		out.serial = 0;
+	if (!impl_->seg.serial || impl_->frame_no - impl_->seg.serial > kMaxMaskAgeFrames ||
+	    impl_->frame_time - impl_->seg_time > kMaxMaskAgeSeconds) {
+		out = {};
 		return false;
 	}
 	if (impl_->seg.serial == out.serial)
